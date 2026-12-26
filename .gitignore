@@ -1,0 +1,49 @@
+# Game disc images & ROMs (never commit)
+*.bin
+*.cue
+*.iso
+*.chd
+*.img
+*.mdf
+*.mds
+*.pbp
+
+# Fonts (supply your own licensed TTF/OTF files)
+*.ttf
+*.otf
+*.ttc
+
+# Compiled binaries, packages & libraries
+*.exe
+*.dll
+*.apk
+*.aab
+*.so
+*.o
+*.obj
+*.a
+*.lib
+*.pack
+*.lang
+
+# Game saves & memory cards
+*.MCD
+*.mcd
+*.mcr
+*.sav
+*.srm
+
+# Local build, staging & temp directories
+sh1pc/
+build/
+dist/
+tmp/
+SilentHill_PC_CN/
+SilentHill_Android_CN/
+assets_disc/
+.gradle/
+__pycache__/
+*.pyc
+*.log
+.env
+.env.*
