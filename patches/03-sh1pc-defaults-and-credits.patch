@@ -1,0 +1,344 @@
+diff --git a/pc_port/src/main_pc.c b/pc_port/src/main_pc.c
+index 0b7456b77..77942943c 100644
+--- a/pc_port/src/main_pc.c
++++ b/pc_port/src/main_pc.c
+@@ -1843,7 +1843,7 @@ int main(int argc, char* argv[])
+ 
+     /* Initialize PsyCross (creates SDL2 window + OpenGL context) */
+     SH_LOG("Initializing PsyCross (SDL2 + OpenGL)...");
+-    PsyX_Initialise("Silent Hill", windowWidth, windowHeight, g_PcConfig.fullscreen);
++    PsyX_Initialise("Silent Hill - \xE5\x93\x94\xE5\x93\xA9\xE5\x93\x94\xE5\x93\xA9\xEF\xBC\x9Ametalmouse \xE7\xA7\xBB\xE6\xA4\x8D/\xE6\xB1\x89\xE5\x8C\x96 \xE5\x85\x8D\xE8\xB4\xB9\xE5\x88\x86\xE4\xBA\xAB/\xE8\xAF\xB7\xE5\x8B\xBF\xE5\x95\x86\xE7\x94\xA8", windowWidth, windowHeight, g_PcConfig.fullscreen);
+ 
+     SH_LOG("PsyCross initialized. Window: %dx%d", windowWidth, windowHeight);
+ 
+diff --git a/pc_port/src/pc_config.c b/pc_port/src/pc_config.c
+index 5308e13c0..7173748d1 100644
+--- a/pc_port/src/pc_config.c
++++ b/pc_port/src/pc_config.c
+@@ -23,14 +23,26 @@ static float PcCfg_ClampF(float v, float lo, float hi)
+ 
+ 
+ s_PcConfig g_PcConfig = {
++    #ifndef __ANDROID__
++    .windowWidth    = 2560,
++#else
+     .windowWidth    = 640,
++#endif
++    #ifndef __ANDROID__
++    .windowHeight   = 1440,
++#else
+     .windowHeight   = 480,
+-    .fullscreen     = 0,
++#endif
++    #ifndef __ANDROID__
++    .fullscreen     = 2,
++#else
++    .fullscreen     = 1,
++#endif
+     .confineCursor  = 1, /* borderless/fullscreen pointer trap; alt-tab still releases it */
+     .disableCulling = 1,
+     .drawDistancePct = 100, /* 100 = vanilla ~61u; 200 doubles it (worth it with fog turned down) */
+     .preloadChunks  = 1,
+-    .vsync          = 0,
++    .vsync          = 1,
+     .refreshRate    = 0,
+ #if defined(SH_IOS) || defined(__ANDROID__)
+     /* 60 on a phone. 30 is the PSX-accurate gameplay rate and stays the desktop
+@@ -38,10 +50,10 @@ s_PcConfig g_PcConfig = {
+      * everything off g_DeltaTime, so 30 only halves the motion for nothing. */
+     .fpsCap         = 60,
+ #else
+-    .fpsCap         = 30,
++    .fpsCap         = 0,
+ #endif
+     .weatherSimHz      = 60,   /* per-frame weather sim; 30 = the console's cadence */
+-    .cutsceneLineGapMs = 300,
++    .cutsceneLineGapMs = 150,
+     .darkHarry         = 0,
+     .darkHarryAfkSec   = 300, /* five minutes */
+     .darkHarryDistance = 14,
+@@ -53,7 +65,11 @@ s_PcConfig g_PcConfig = {
+     .psxDither      = -1, /* -1 = absent; see the dithering/texture_filter migration */
+     .dithering      = 1,  /* PSX ordered dither on, the long-standing default */
+     .ditherResolution = 480,
+-    .textureFilter  = 0,  /* point sampling */
++    #ifndef __ANDROID__
++    .textureFilter  = 5,
++#else
++    .textureFilter  = 3, /* Aniso 2x: crisp on Snapdragon 865 / Adreno 650 */
++#endif
+     .scaling        = 2,  /* bilinear: what the present blit always did */
+     .imageAdjustScope = 1, /* world frames only; menus and FMVs left alone */
+     .widescreenMode  = 1, /* 0=pillarbox, 1=Hor+ (default, no bars + correct proportions), 2=stretch */
+@@ -78,24 +94,43 @@ s_PcConfig g_PcConfig = {
+     .menuFpsUnlock = 0, /* PSX menu cadence: one vblank, 60fps. Opt in to follow fps_cap.
+                          * Cursor and repeat speeds on those screens are per-frame, so a
+                          * 240Hz menu moved them four times too fast (reported). */
+-    .lowHealthGlow = 0, /* 1=pulsing red edge glow below 20 hp (SH2 remake style); off by default */
+-    .bulletDecals = 0, /* 1=bullet-hole decals at player gunshot impacts (gamedata/image/decal.png); off by default */
++    .lowHealthGlow = 1, /* 1=pulsing red edge glow below 20 hp (SH2 remake style); off by default */
++    .bulletDecals = 1, /* 1=bullet-hole decals at player gunshot impacts (gamedata/image/decal.png); off by default */
+     .gamepadIcons = GLYPH_SET_AUTO,
+     .globalCharaPool = 1, /* 1=all chara assets resident PC-side + chara_global.dll AI backfill (SPAWN anything anywhere) */
+     .worldVisibility = 1,
+-    .wholeMapExteriors = 2, /* auto: whole town drawn while fog_strength < 1.0, the only time it can be seen */
+-    .usePgxp        = 0, /* 0=affine textures (PSX look), 1=PGXP perspective correct (WIP) */
++    .worldVisibilityCells = 4,
++#ifndef __ANDROID__
++    .wholeMapExteriors = 1,
++#else
++    .wholeMapExteriors = 2, /* auto: whole town drawn only when fog_strength < 1.0 */
++#endif
++    .usePgxp        = 1, /* 0=affine textures (PSX look), 1=PGXP perspective correct (WIP) */
+     .pgxpSnow       = 1,
+     .itemDepthProbe = 0, /* 1=one-shot [ITEMDEPTH] depth dump per item-screen entry (diagnostic) */
+     .charaPrimProbe = 0, /* 0=off, else e_CharaId to trace: one-shot [CHARAPRIM] per-model submit/reject dump */
+     .psxPolySizeCull = 1, /* 1=PSX GPU parity: cull triangles with screen bbox >1023x511 (hardware never drew them) */
+-    .msaaSamples    = 0, /* 0=off, 2/4/8 = MSAA sample count */
++    #ifndef __ANDROID__
++    .msaaSamples    = 4,
++#else
++    .msaaSamples    = 0,
++#endif /* 0=off, 2/4/8 = MSAA sample count */
+     .renderer       = "gl", /* native OpenGL — the long-tested path */
+-    .postProcess    = 0, /* 0=off, 1.. = post-process look */
++#ifndef __ANDROID__
++    .postProcess    = 1, /* PC: CRT (librashader) */
++#else
++    .postProcess    = 2, /* Android: Scanlines (built-in GLES3 PORT_SCANLINES) */
++#endif
+     .tonemap        = 0, /* 0=off, 1=Reinhard, 2=ACES, 3=Filmic */
+-    .flashlightMode = 0, /* 0=Classic (PSX), 1=Classic+Shadows, 2=Modern, 3=Modern+Shadows */
+-    .perPixelFlashlight = 0, /* DERIVED from flashlightMode */
+-    .flashlightShadows  = 1, /* per-pixel flashlight casts real-time shadows (on by default; only visible when perPixelFlashlight is on) */
++#ifndef __ANDROID__
++    .flashlightMode = 3, /* 0=Classic (PSX), 1=Classic+Shadows, 2=Modern, 3=Modern+Shadows */
++    .perPixelFlashlight = 1, /* DERIVED from flashlightMode */
++    .flashlightShadows  = 1, /* per-pixel flashlight casts real-time shadows */
++#else
++    .flashlightMode = 2, /* Modern without real-time shadows (balanced Snapdragon 865 default) */
++    .perPixelFlashlight = 1, /* DERIVED from flashlightMode (Pc_FlashlightModeApply sets mode != 0) */
++    .flashlightShadows  = 0, /* no shadow map pass on mobile */
++#endif
+     .fogStrength          = 1.00f, /* the game's own fog; lower reveals more of the widened draw distance */
+     .flashlightIntensity  = 1.20f, /* per-pixel flashlight cone brightness scale, 0..6 */
+     .flashlightSize       = 3.00f, /* per-pixel flashlight cone coverage multiplier */
+@@ -132,17 +167,17 @@ s_PcConfig g_PcConfig = {
+     .invertControllerY   = 0,
+     .tpsCameraCollision  = 1, /* pull the TPS/OTS eye in off walls (off = eye may pass through geometry) */
+     .tpsOtsAim           = 1, /* raising the gun in TPS eases the camera into the OTS shoulder framing */
+-    .crosshair           = 0, /* draw a center crosshair while aiming in TPS/OTS */
++    .crosshair           = 1, /* draw a center crosshair while aiming in TPS/OTS */
+     .crosshairStyle      = 0, /* 0 = cross (+), 1 = dot, 2 = circle, 3 = dashes/gap */
+     .crosshairSize       = 100.0f,
+     .crosshairFpsAimOnly = 0, /* FPS crosshair: 0 = always shown, 1 = only while aiming */
+-    .crosshairHideMelee  = 0, /* 1 = no crosshair unless a gun is equipped */
+-    .ammoCounter         = 0,
+-    .control2dTurnSpeed  = 100,
++    .crosshairHideMelee  = 1, /* 1 = no crosshair unless a gun is equipped */
++    .ammoCounter         = 1,
++    .control2dTurnSpeed  = 30,
+     .control2dTurnSmoothing = 35,
+     .volFogPlayerWake    = 1,
+     .cutsceneLetterbox   = 1,
+-    .autoReload          = 2, /* 0 = reload button only, 1 = after a dry fire, 2 = original (also on aim) */
++    .autoReload          = 1, /* 0 = reload button only, 1 = after a dry fire, 2 = original (also on aim) */
+     .ragdoll             = 0,
+     .textSize            = 100.0f,
+     .aimAssist           = 1, /* OTS/TPS free-aim aim assist (mouse body-coverage + controller auto-aim) */
+@@ -157,7 +192,7 @@ s_PcConfig g_PcConfig = {
+ #endif
+     .touchStyle          = TouchStyle_Context,
+     .touchQuickSaveLoad  = 0,
+-    .checkUpdates        = 1,
++    .checkUpdates        = 0,
+     .touchLookSensitivity = 1.0f,
+     .gyroAim             = 0,
+     .gyroSensitivity     = 1.0f,
+@@ -167,24 +202,52 @@ s_PcConfig g_PcConfig = {
+     .oneButtonCombat      = 0, /* off: Aim holds, a separate Fire button shoots */
+     .altButtonSprint     = 1, /* sprint from the run control only, as classic controls (off = a full stick push also sprints) */
+     .immersiveFpsHeadTracking = 0, /* FPS view follows head-bone rotation (experiment, off by default) */
+-    .control2d               = 0, /* 2D screen-relative movement (experiment, off by default) */
++    .control2d               = 1, /* 2D screen-relative movement (synced from PC baseline) */
+     .control2dSnap           = 0, /* 2D control turns into the direction (0), doesn't snap */
+     .control2dHold           = 1, /* fixed cameras: a held direction is a straight world line */
+-    .minimap                 = 0, /* minimap overlay off by default */
++    .minimap                 = 2, /* minimap overlay off by default */
+     .anisoLevel              = 8,
++    #ifndef __ANDROID__
++    .shadowMapSize           = 4096,
++#else
+     .shadowMapSize           = 1024,
++#endif
++    #ifndef __ANDROID__
++    .volFog                  = 1,
++#else
+     .volFog                  = 0,
+-    .volFogDensity           = 1.0f,
++#endif
++    .volFogDensity           = 0.70f,
+     .volFogIndoor            = 1,
+     .volFogNight             = 0,
+-    .volFogNightDensity      = 1.0f,
++    .volFogNightDensity      = 0.70f,
++    #ifndef __ANDROID__
++    .rayTracing              = 1,
++#else
+     .rayTracing              = 0,
++#endif
++    #ifndef __ANDROID__
++    .rtShadows               = 1,
++#else
+     .rtShadows               = 0,
++#endif
++    #ifndef __ANDROID__
++    .rtReflections           = 1,
++#else
+     .rtReflections           = 0,
++#endif
++    #ifndef __ANDROID__
++    .rtAo                    = 1,
++#else
+     .rtAo                    = 0,
++#endif
+     .rtAoSamples             = 4,
+     .rtDenoise               = 1,
++    #ifndef __ANDROID__
++    .rtGi                    = 1,
++#else
+     .rtGi                    = 0,
++#endif
+     .rtGiSamples             = 2,
+     .rtGiStrength            = 5.0f,
+     .rtAoStrength            = 0.8f,
+@@ -196,17 +259,21 @@ s_PcConfig g_PcConfig = {
+     .minimapShape            = 1, /* deprecated; only feeds the old-config migration */
+     .configVersion           = 0, /* absent key = pre-versioning; migration runs, then it is stamped */
+     .minimapScale            = 100.0f,
+-    .minimapRequireMap       = 1, /* the map only appears once Harry has found it */
++    .minimapRequireMap       = 0, /* the map only appears once Harry has found it */
+     .minimapShowWithoutMap   = 0, /* no map found: no minimap (1 = empty panel + arrow) */
+     .dreamBlur               = 1, /* dream/ghosting screen blur (0 = loading trail only) */
+     .charaPerPixelLight      = 1,
+-    .charaFaceAnim           = 0,
+-    .perPixelLighting        = 0,
++    .charaFaceAnim           = 1,
++#ifndef __ANDROID__
++    .perPixelLighting        = 1,
++#else
++    .perPixelLighting        = 0, /* save Adreno 650 fillrate */
++#endif
+     .heroLight               = 2,
+     .mapLights               = 1,
+-    .dreamBlurStrength       = 1.0f, /* feedback gain of that blur; 1.0 = hardware */
++    .dreamBlurStrength       = 0.90f, /* synced from PC baseline */
+     .loadScreenMin           = 3.0f, /* seconds the Harry loading screen stays up at least */
+-    .minimapOpacity          = 100.0f,
++    .minimapOpacity          = 80.0f,
+     .disableDpadMovement     = 0, /* D-pad still drives movement (off = byte-identical) */
+     .menuFilter              = 0, /* menus unfiltered (off = byte-identical) */
+     .adsr                = 1,    /* SPU ADSR envelopes on (BGM instrument fades) */
+@@ -260,7 +327,7 @@ s_PcConfig g_PcConfig = {
+      * cancelling the fabricated 3/4 world-Y squash in GsIDMATRIX2, not
+      * correcting a real aspect error; 0.944 was the arithmetic of pairing it
+      * with vfov 1.06. Both reasons are gone. */
+-    .worldHScale         = 1.0f,
++    .worldHScale         = 1.002f,
+     /* Vertical FOV as a fraction of the console's 224-row frame. 1.08 matches
+      * DuckStation's picture -- the port's visual reference throughout -- which
+      * shows slightly more vertical world than a console's exact 224 rows. 1.0 is
+@@ -340,12 +407,12 @@ s_PcConfig g_PcConfig = {
+ 
+     .languageCode   = "auto", /* resolved per disc in Pc_LangInit */
+     .language       = 0, /* 0=en 1=de 2=fr 3=es 4=it — PAL-disc text language; USA: menu translations on fan-patched discs */
+-    .jpLanguage     = 0, /* 0=ja 1=zh 2=en — NTSC-J text language */
++    .jpLanguage     = 1, /* 0=ja 1=zh 2=en — NTSC-J text language */
+     .crossRegionLanguages = 1, /* see pc_config.h */
+     .tpsRestZoom    = 0.0f, /* the original resting distance */
+     .otsRestZoom    = 0.0f,
+     .menuStyle      = TITLE_STYLE_AUTO, /* the disc's own title screen */
+-    .region         = 0, /* 0=auto (USA wins) 1=usa 2=pal 3=jap — preferred disc when several are present */
++    .region         = 3, /* 0=auto (USA wins) 1=usa 2=pal 3=jap — preferred disc when several are present */
+     .discImage      = "", /* exact .bin in gamedata/ (launcher Disc dropdown); empty = auto */
+     .uncensored     = 0, /* 0=retail Mumblers (default); 1=restore Grey Children on EUR/JPN (matches US) */
+     .pcPortCredits  = 1, /* 1=append the PC Port Credits block to the staff roll; 0=vanilla roll */
+@@ -646,10 +713,18 @@ void PcConfig_Load(const char* path)
+         f = fopen(path, "r");
+     if (!f)
+     {
+-        /* The very first start: nothing to save into yet (the saves find no
+-         * file and do nothing), so the next start applies it again for good. */
++        /* Push synced dreamBlurStrength into PsyCross runtime global on first boot. */
++        {
++            extern float g_PsxFeedbackDampBlend;
++            g_PsxFeedbackDampBlend = g_PcConfig.dreamBlurStrength;
++        }
++        /* On Android, keep simpleMode=0 and our tuned Snapdragon 865 + PC-synced
++         * defaults instead of letting PcConfig_SimpleNewPlayer() overwrite them
++         * with PC_SIMPLE_NORMAL (msaa=2, shadowMapSize=2048, fpsCap=0, etc.). */
++#ifndef __ANDROID__
+         if (PC_SIMPLE_IN_GAME_ONLY)
+             PcConfig_SimpleNewPlayer();
++#endif
+         fprintf(stderr, "[CONFIG] %s not found, using defaults (%dx%d, fullscreen=%d, map=%s)\n",
+                 path, g_PcConfig.windowWidth, g_PcConfig.windowHeight,
+                 g_PcConfig.fullscreen, g_PcConfig.mapName);
+@@ -2199,9 +2274,12 @@ else if (strcmp(key, "enable_plugins") == 0)
+         }
+ 
+         /* v8 (builds with no launcher): a config that has never been through
+-         * this block is a new player's; they start on a preset. */
++         * this block is a new player's; they start on a preset. On Android we
++         * preserve our tuned Snapdragon 865 + PC-synced defaults instead. */
++#ifndef __ANDROID__
+         if (PC_SIMPLE_IN_GAME_ONLY && g_PcConfig.configVersion == 0)
+             PcConfig_SimpleNewPlayer();
++#endif
+ 
+         g_PcConfig.configVersion = PC_CONFIG_VERSION;
+         snprintf(vbuf, sizeof(vbuf), "%d", g_PcConfig.configVersion);
+@@ -2229,9 +2307,15 @@ else if (strcmp(key, "enable_plugins") == 0)
+     /* Asked on every start until it has been shown once, so quitting before
+      * reaching the game does not lose it. A config that names the mode has
+      * already been set by its player. */
++#ifndef __ANDROID__
+     if (PC_SIMPLE_IN_GAME_ONLY && !s_sawSimpleMode && !s_simpleOffered)
+         g_PcSimpleOfferPending = 1;
++#endif
+ 
++    {
++        extern float g_PsxFeedbackDampBlend;
++        g_PsxFeedbackDampBlend = g_PcConfig.dreamBlurStrength;
++    }
+     fprintf(stderr, "[CONFIG] Resolution: %dx%d, Fullscreen: %d, DisableCulling: %d, Map: %s\n",
+             g_PcConfig.windowWidth, g_PcConfig.windowHeight,
+             g_PcConfig.fullscreen, g_PcConfig.disableCulling, g_PcConfig.mapName);
+diff --git a/src/bodyprog/events/title.c b/src/bodyprog/events/title.c
+index 7682cb0c2..90016915b 100644
+--- a/src/bodyprog/events/title.c
++++ b/src/bodyprog/events/title.c
+@@ -1122,6 +1122,23 @@ static void MainMenu_MainTextDraw(void) // 0x8003B568
+         Nm_ScrollArrowDraw(MAINMENU_ARROW_NM_X, MAINMENU_ARROW_UP_NM_Y, 1, NmScroll_CanUp(&s_MainMenu_Scroll));
+         Nm_ScrollArrowDraw(MAINMENU_ARROW_NM_X, MAINMENU_ARROW_DOWN_NM_Y, 0, NmScroll_CanDown(&s_MainMenu_Scroll));
+     }
++
++    /* Centered single-line Chinese credit along the very bottom margin, clear of
++     * the copyright line above it. */
++    {
++        extern int  Pc_LangSjisActive(void);
++        extern int  Pc_KanjiChineseActive(void);
++        extern int  Pc_TtfText_Width(const char* utf8, int tall);
++        extern void Pc_TtfText_Queue(int x, int y, int tall, int colorId, const char* utf8, int maxW);
++
++        if (Pc_LangSjisActive() && Pc_KanjiChineseActive())
++        {
++            static const char* const s_Credit = "\xE5\x93\x94\xE5\x93\xA9\xE5\x93\x94\xE5\x93\xA9\xEF\xBC\x9Ametalmouse \xE7\xA7\xBB\xE6\xA4\x8D/\xE6\xB1\x89\xE5\x8C\x96  \xE5\x85\x8D\xE8\xB4\xB9\xE5\x88\x86\xE4\xBA\xAB/\xE8\xAF\xB7\xE5\x8B\xBF\xE5\x95\x86\xE7\x94\xA8";
++            int w = Pc_TtfText_Width(s_Credit, 0);
++
++            Pc_TtfText_Queue(160 - (w / 2), 215, 0, StringColorId_White, s_Credit, 0);
++        }
++    }
+ #else
+     // Draw selection strings.
+     for (i = 0; i < MainMenuEntry_Count; i++)

@@ -1,0 +1,794 @@
+diff --git a/android_port/app/build.gradle b/android_port/app/build.gradle
+index 0e953f69f..d8683b991 100644
+--- a/android_port/app/build.gradle
++++ b/android_port/app/build.gradle
+@@ -22,14 +22,14 @@ android {
+         buildConfig true
+     }
+     compileSdk 34
+-    ndkVersion '27.3.13750724'
++    ndkVersion '26.3.11579264'
+ 
+     defaultConfig {
+         applicationId 'com.silenthill.port'
+-        minSdk 21
+-        targetSdk 34
++        minSdk 26
++        targetSdk 33
+         versionCode 1
+-        versionName '0.1-android'
++        versionName '1.0-zh-hans'
+         buildConfigField 'String', 'GIT_SHA', "\"${gitSha}\""
+         buildConfigField 'long', 'GIT_COMMIT_TIME', "${gitTime ?: '0'}L"
+ 
+@@ -39,22 +39,20 @@ android {
+                 // static STL would give each .so its own copy.
+                 arguments '-DANDROID_STL=c++_shared',
+                           '-DCMAKE_BUILD_TYPE=RelWithDebInfo'
+-                // Both ABIs. arm64-v8a is the phone and any 64-bit Android build;
+-                // armeabi-v7a is there because plenty of MT8163 devices (the
+-                // Arcade1Up board) ship a 32-bit Android userspace on a 64-bit
+-                // capable chip, and a 64-bit-only APK simply refuses to install
+-                // there. Costs native build time; cheaper than finding out at
+-                // the cabinet. `adb shell getprop ro.product.cpu.abilist` on the
+-                // cabinet says which one it will actually use.
+-                abiFilters 'arm64-v8a', 'armeabi-v7a'
++                // Target Snapdragon 865 / Android 13 (pure 64-bit arm64-v8a).
++                abiFilters 'arm64-v8a'
+             }
+         }
+     }
+ 
++    androidResources {
++        noCompress 'ttf', 'pack', 'lang', 'bin', 'chd'
++    }
++
+     externalNativeBuild {
+         cmake {
+             path 'jni/CMakeLists.txt'
+-            version '3.22.1'
++            version '3.31.6'
+         }
+     }
+ 
+@@ -74,6 +72,8 @@ android {
+             // Relative paths here resolve against app/, not the project root,
+             // so anchor on rootProject (android_port/) explicitly.
+             assets.srcDirs += "${rootProject.projectDir}/../pc_port/assets"
++            // Bundled disc image (hardlinked, Android-only so desktop CMake never copies it).
++            assets.srcDirs += "src/main/assets_disc"
+         }
+     }
+ 
+diff --git a/android_port/app/src/main/AndroidManifest.xml b/android_port/app/src/main/AndroidManifest.xml
+index 173df0412..5aa872977 100644
+--- a/android_port/app/src/main/AndroidManifest.xml
++++ b/android_port/app/src/main/AndroidManifest.xml
+@@ -37,6 +37,7 @@
+     <application
+         android:label="@string/app_name"
+         android:icon="@mipmap/ic_launcher"
++        android:roundIcon="@mipmap/ic_launcher_round"
+         android:allowBackup="false"
+         android:theme="@style/AppTheme"
+         android:hardwareAccelerated="true"
+diff --git a/android_port/app/src/main/java/com/silenthill/port/AppUpdate.java b/android_port/app/src/main/java/com/silenthill/port/AppUpdate.java
+index 4ed2b2dd8..fccb64bcd 100644
+--- a/android_port/app/src/main/java/com/silenthill/port/AppUpdate.java
++++ b/android_port/app/src/main/java/com/silenthill/port/AppUpdate.java
+@@ -60,10 +60,10 @@ final class AppUpdate {
+     // ------------------------------------------------------------------------
+     // The switch
+ 
+-    /** On unless config.cfg says check_updates = 0. A missing file or key is on. */
++    /** Off by default; only enabled when config.cfg explicitly sets check_updates = 1. */
+     static boolean enabled(File root) {
+         String v = readKey(new File(root, "config.cfg"), CONFIG_KEY);
+-        return v == null || !v.trim().equals("0");
++        return v != null && v.trim().equals("1");
+     }
+ 
+     static void disable(File root) {
+diff --git a/android_port/app/src/main/java/com/silenthill/port/SetupActivity.java b/android_port/app/src/main/java/com/silenthill/port/SetupActivity.java
+index 3a9289734..775de9764 100644
+--- a/android_port/app/src/main/java/com/silenthill/port/SetupActivity.java
++++ b/android_port/app/src/main/java/com/silenthill/port/SetupActivity.java
+@@ -72,6 +72,18 @@ public class SetupActivity extends Activity {
+     private File targetDir;
+     private static File s_rejectedInstalled;
+ 
++    private static final String BUNDLED_DISC_ASSET = "gamedata_disc/Silent Hill (Japan).bin";
++    private static final String BUNDLED_DISC_REL   = "gamedata/Silent Hill (Japan).bin";
++
++    private long bundledDiscLength() {
++        try (android.content.res.AssetFileDescriptor afd = getAssets().openFd(BUNDLED_DISC_ASSET)) {
++            long len = afd.getLength();
++            return (len >= MIN_DISC_BYTES && len <= MAX_DISC_BYTES) ? len : -1;
++        } catch (IOException e) {
++            return -1;
++        }
++    }
++
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+@@ -85,6 +97,13 @@ public class SetupActivity extends Activity {
+          * silently abandons the disc image and saves they already have. */
+         boolean askAgain = askAgainRequested();
+ 
++        /* When a disc image is bundled inside the APK, skip every interactive
++         * storage/disc prompt on first boot so the player goes straight in. */
++        if (bundledDiscLength() > 0 && !askAgain) {
++            continueSetup();
++            return;
++        }
++
+         if (StorageLocations.stored(this) == null
+                 && StorageLocations.hasGameData(StorageLocations.legacyRoot(this))) {
+             offerToMoveExistingData();
+@@ -301,6 +320,17 @@ public class SetupActivity extends Activity {
+     private void continueSetup() {
+         targetDir = resolveTargetDir();
+ 
++        long bundledLen = bundledDiscLength();
++        if (bundledLen > 0) {
++            File dest = new File(targetDir, BUNDLED_DISC_REL);
++            if (dest.isFile() && dest.length() == bundledLen) {
++                launchGame();
++                return;
++            }
++            extractBundledDiscAndLaunch(dest, bundledLen);
++            return;
++        }
++
+         if (findInstalledDisc() != null) {
+             launchGame();
+             return;
+@@ -319,6 +349,109 @@ public class SetupActivity extends Activity {
+         }
+     }
+ 
++    private void extractBundledDiscAndLaunch(final File dest, final long expectedLen) {
++        final float dp = getResources().getDisplayMetrics().density;
++        LinearLayout root = new LinearLayout(this);
++        root.setOrientation(LinearLayout.VERTICAL);
++        root.setGravity(Gravity.CENTER);
++        root.setBackgroundColor(Color.BLACK);
++        int pad = Math.round(28 * dp);
++        root.setPadding(pad, pad, pad, pad);
++
++        TextView title = new TextView(this);
++        title.setText("寂静岭 简体中文");
++        title.setTextColor(Color.WHITE);
++        title.setTextSize(22);
++        title.setGravity(Gravity.CENTER);
++        root.addView(title);
++
++        final TextView msg = new TextView(this);
++        msg.setText("首次启动正在释放内置镜像… 0%");
++        msg.setTextColor(Color.LTGRAY);
++        msg.setTextSize(14);
++        msg.setGravity(Gravity.CENTER);
++        msg.setPadding(0, Math.round(14 * dp), 0, Math.round(14 * dp));
++        root.addView(msg);
++
++        final ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
++        bar.setMax(100);
++        bar.setProgress(0);
++        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
++        root.addView(bar, blp);
++
++        TextView credit = new TextView(this);
++        credit.setText("哔哩哔哩：metalmouse 移植/汉化  免费分享/请勿商用");
++        credit.setTextColor(0xFF999999);
++        credit.setTextSize(11);
++        credit.setGravity(Gravity.CENTER);
++        credit.setPadding(0, Math.round(20 * dp), 0, 0);
++        root.addView(credit);
++
++        setContentView(root);
++
++        new Thread(new Runnable() {
++            @Override public void run() {
++                File tmp = new File(dest.getParentFile(), dest.getName() + ".tmp");
++                try {
++                    File parent = dest.getParentFile();
++                    if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
++                        throw new IOException("无法创建目录: " + parent);
++                    }
++                    if (tmp.exists()) tmp.delete();
++
++                    byte[] buf = new byte[2 * 1024 * 1024];
++                    long copied = 0;
++                    int lastPct = -1;
++                    try (InputStream in = getAssets().open(BUNDLED_DISC_ASSET);
++                         OutputStream out = new FileOutputStream(tmp)) {
++                        int n;
++                        while ((n = in.read(buf)) > 0) {
++                            out.write(buf, 0, n);
++                            copied += n;
++                            final int pct = (int) Math.min(100L, (copied * 100L) / expectedLen);
++                            if (pct != lastPct) {
++                                lastPct = pct;
++                                runOnUiThread(new Runnable() {
++                                    @Override public void run() {
++                                        bar.setProgress(pct);
++                                        msg.setText("首次启动正在释放内置镜像… " + pct + "%");
++                                    }
++                                });
++                            }
++                        }
++                    }
++
++                    if (tmp.length() != expectedLen) {
++                        throw new IOException("镜像大小校验失败: " + tmp.length() + " != " + expectedLen);
++                    }
++                    if (dest.exists() && !dest.delete()) {
++                        throw new IOException("无法替换旧镜像: " + dest);
++                    }
++                    if (!tmp.renameTo(dest)) {
++                        throw new IOException("无法完成镜像写入: " + dest);
++                    }
++
++                    runOnUiThread(new Runnable() {
++                        @Override public void run() {
++                            msg.setText("准备就绪，正在进入游戏…");
++                            bar.setProgress(100);
++                            launchGame();
++                        }
++                    });
++                } catch (final IOException e) {
++                    if (tmp.exists()) tmp.delete();
++                    Log.e(TAG, "extract bundled disc failed: " + e.getMessage());
++                    runOnUiThread(new Runnable() {
++                        @Override public void run() {
++                            msg.setText("释放内置镜像失败：\n" + e.getMessage() + "\n请检查剩余存储空间（至少需要 700 MB）。");
++                        }
++                    });
++                }
++            }
++        }, "SH bundled disc extract").start();
++    }
++
+     private String introText() {
+         if (s_rejectedInstalled != null) {
+             return "The disc image that was installed is not Silent Hill:\n"
+diff --git a/android_port/app/src/main/java/com/silenthill/port/SilentHillActivity.java b/android_port/app/src/main/java/com/silenthill/port/SilentHillActivity.java
+index 4dbec1432..ef88a8230 100644
+--- a/android_port/app/src/main/java/com/silenthill/port/SilentHillActivity.java
++++ b/android_port/app/src/main/java/com/silenthill/port/SilentHillActivity.java
+@@ -3,12 +3,27 @@ package com.silenthill.port;
+ import android.app.AlertDialog;
+ import android.content.Context;
+ import android.content.DialogInterface;
+-import android.text.InputType;
+-import android.widget.EditText;
+-import android.widget.LinearLayout;
++import android.content.SharedPreferences;
++import android.content.pm.ActivityInfo;
++import android.graphics.Color;
++import android.graphics.drawable.GradientDrawable;
++import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
+ import android.system.ErrnoException;
+ import android.system.Os;
++import android.text.InputType;
+ import android.util.Log;
++import android.util.TypedValue;
++import android.view.Gravity;
++import android.view.OrientationEventListener;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.EditText;
++import android.widget.LinearLayout;
++import android.widget.RelativeLayout;
++import android.widget.TextView;
++import android.widget.Toast;
+ 
+ import org.libsdl.app.SDLActivity;
+ 
+@@ -17,12 +32,28 @@ import java.io.File;
+ public class SilentHillActivity extends SDLActivity {
+ 
+     private static final String TAG = "SilentHill";
++    private static final String PREF_UI = "sh_android_ui";
++    private static final String KEY_ORIENT_MODE = "orient_mode_v1"; /* 0=landscape, 1=portrait, 2=auto-gyro */
++    private static final long ORIENT_DEBOUNCE_MS = 550L;
++
++    private int mOrientMode = 0;
++    private int mAppliedOrient = -1;
++    private int mPendingOrient = -1;
++    private OrientationEventListener mOrientListener;
++    private final Handler mUiHandler = new Handler(Looper.getMainLooper());
++    private TextView mOrientButton;
++
++    private final Runnable mApplyPendingOrient = new Runnable() {
++        @Override public void run() {
++            if (mOrientMode == 2 && mPendingOrient >= 0 && mPendingOrient != mAppliedOrient) {
++                mAppliedOrient = mPendingOrient;
++                setRequestedOrientation(mAppliedOrient);
++            }
++        }
++    };
+ 
+     @Override
+     protected String[] getLibraries() {
+-        // c++_shared has to be loaded before anything that links the STL, and
+-        // libmain.so is the whole game (pc_port builds as a shared object on
+-        // Android instead of an executable).
+         return new String[] {
+             "c++_shared",
+             "SDL2",
+@@ -30,55 +61,222 @@ public class SilentHillActivity extends SDLActivity {
+         };
+     }
+ 
++    /* Prevent SDL from fighting our landscape/portrait/gyro orientation controller. */
++    @Override
++    public void setOrientationBis(int w, int h, boolean resizable, String hint) {
++        /* Intentionally empty */
++    }
++
+     @Override
+     protected void onCreate(android.os.Bundle savedInstanceState) {
+-        // Before super.onCreate, which is what starts SDL and therefore
+-        // SDL_main. main() chdir()s to this same directory expecting the data
+-        // to already be in place.
+         publishDataRoot();
+         unpackBundledAssets();
+         publishDiscDropDir();
++
++        SharedPreferences prefs = getSharedPreferences(PREF_UI, MODE_PRIVATE);
++        mOrientMode = prefs.getInt(KEY_ORIENT_MODE, 0);
++        applyOrientationMode(false);
++
+         super.onCreate(savedInstanceState);
++
++        if (mBrokenLibraries || mLayout == null) {
++            return;
++        }
++
++        disableFocusHighlights(getWindow().getDecorView());
++        addOrientationToggleOverlay();
++        initGyroOrientationListener();
++
++        mLayout.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
++            @Override
++            public void onLayoutChange(View v, int l, int t, int r, int b,
++                                       int ol, int ot, int or, int ob) {
++                disableFocusHighlights(mLayout);
++                positionOrientButton();
++            }
++        });
++    }
++
++    @Override
++    protected void onResume() {
++        super.onResume();
++        if (mOrientListener != null && mOrientMode == 2 && mOrientListener.canDetectOrientation()) {
++            mOrientListener.enable();
++        }
++        if (getWindow() != null) {
++            disableFocusHighlights(getWindow().getDecorView());
++        }
++    }
++
++    @Override
++    protected void onPause() {
++        mUiHandler.removeCallbacks(mApplyPendingOrient);
++        if (mOrientListener != null) {
++            mOrientListener.disable();
++        }
++        super.onPause();
++    }
++
++    @Override
++    protected void onDestroy() {
++        mUiHandler.removeCallbacks(mApplyPendingOrient);
++        if (mOrientListener != null) {
++            mOrientListener.disable();
++            mOrientListener = null;
++        }
++        super.onDestroy();
++    }
++
++    /* Recursively disable Android 8+ (API 26+) default yellow/green gamepad focus ring. */
++    private void disableFocusHighlights(View view) {
++        if (view == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
++            return;
++        }
++        view.setDefaultFocusHighlightEnabled(false);
++        if (view instanceof ViewGroup) {
++            ViewGroup vg = (ViewGroup) view;
++            for (int i = 0; i < vg.getChildCount(); i++) {
++                disableFocusHighlights(vg.getChildAt(i));
++            }
++        }
++    }
++
++    private void addOrientationToggleOverlay() {
++        final float dp = getResources().getDisplayMetrics().density;
++        GradientDrawable bg = new GradientDrawable();
++        bg.setColor(0x66000000);
++        bg.setStroke(Math.max(1, Math.round(dp)), 0x55FFFFFF);
++        bg.setCornerRadius(14 * dp);
++
++        mOrientButton = new TextView(this);
++        mOrientButton.setBackground(bg);
++        mOrientButton.setTextColor(Color.WHITE);
++        mOrientButton.setAlpha(0.60f);
++        mOrientButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
++        mOrientButton.setGravity(Gravity.CENTER);
++        mOrientButton.setFocusable(false);
++        mOrientButton.setFocusableInTouchMode(false);
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++            mOrientButton.setDefaultFocusHighlightEnabled(false);
++        }
++        int padH = Math.round(9 * dp);
++        int padV = Math.round(4 * dp);
++        mOrientButton.setPadding(padH, padV, padH, padV);
++        updateOrientButtonLabel();
++
++        mOrientButton.setOnClickListener(new View.OnClickListener() {
++            @Override public void onClick(View v) {
++                /* Tap toggles landscape <-> portrait (exits auto mode cleanly). */
++                mOrientMode = (mOrientMode == 1) ? 0 : 1;
++                persistOrientMode();
++                applyOrientationMode(true);
++            }
++        });
++        mOrientButton.setOnLongClickListener(new View.OnLongClickListener() {
++            @Override public boolean onLongClick(View v) {
++                /* Long-press toggles gyro auto-rotation with 550ms debounce. */
++                mOrientMode = (mOrientMode == 2) ? 0 : 2;
++                persistOrientMode();
++                applyOrientationMode(true);
++                return true;
++            }
++        });
++
++        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(
++                RelativeLayout.LayoutParams.WRAP_CONTENT,
++                RelativeLayout.LayoutParams.WRAP_CONTENT);
++        lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
++        lp.addRule(RelativeLayout.CENTER_HORIZONTAL);
++        lp.topMargin = Math.round(8 * dp);
++        mLayout.addView(mOrientButton, lp);
++    }
++
++    private void positionOrientButton() {
++        if (mOrientButton == null) {
++            return;
++        }
++        updateOrientButtonLabel();
++    }
++
++    private void updateOrientButtonLabel() {
++        if (mOrientButton == null) {
++            return;
++        }
++        if (mOrientMode == 1) {
++            mOrientButton.setText("竖屏");
++        } else if (mOrientMode == 2) {
++            mOrientButton.setText("自动");
++        } else {
++            mOrientButton.setText("横屏");
++        }
++    }
++
++    private void persistOrientMode() {
++        getSharedPreferences(PREF_UI, MODE_PRIVATE)
++                .edit()
++                .putInt(KEY_ORIENT_MODE, mOrientMode)
++                .apply();
++    }
++
++    private void applyOrientationMode(boolean showToast) {
++        updateOrientButtonLabel();
++        mUiHandler.removeCallbacks(mApplyPendingOrient);
++
++        if (mOrientMode == 1) {
++            if (mOrientListener != null) mOrientListener.disable();
++            mAppliedOrient = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT;
++            setRequestedOrientation(mAppliedOrient);
++            if (showToast) Toast.makeText(this, "已切换：竖屏（长按可开自动旋屏）", Toast.LENGTH_SHORT).show();
++        } else if (mOrientMode == 2) {
++            if (mOrientListener != null && mOrientListener.canDetectOrientation()) {
++                mOrientListener.enable();
++                if (showToast) Toast.makeText(this, "已开启：陀螺仪自动旋屏（550ms防抖）", Toast.LENGTH_SHORT).show();
++            } else {
++                mOrientMode = 0;
++                persistOrientMode();
++                updateOrientButtonLabel();
++                mAppliedOrient = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
++                setRequestedOrientation(mAppliedOrient);
++                if (showToast) Toast.makeText(this, "当前设备无方向传感器，保持横屏", Toast.LENGTH_SHORT).show();
++            }
++        } else {
++            if (mOrientListener != null) mOrientListener.disable();
++            mAppliedOrient = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
++            setRequestedOrientation(mAppliedOrient);
++            if (showToast) Toast.makeText(this, "已切换：横屏（长按可开自动旋屏）", Toast.LENGTH_SHORT).show();
++        }
++    }
++
++    private void initGyroOrientationListener() {
++        mOrientListener = new OrientationEventListener(this) {
++            @Override
++            public void onOrientationChanged(int angle) {
++                if (mOrientMode != 2 || angle == ORIENTATION_UNKNOWN) {
++                    return;
++                }
++                int target = -1;
++                if ((angle >= 340 || angle <= 20) || (angle >= 160 && angle <= 200)) {
++                    target = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT;
++                } else if ((angle >= 65 && angle <= 115) || (angle >= 245 && angle <= 295)) {
++                    target = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
++                }
++                if (target < 0 || target == mAppliedOrient) {
++                    mPendingOrient = -1;
++                    mUiHandler.removeCallbacks(mApplyPendingOrient);
++                    return;
++                }
++                if (target != mPendingOrient) {
++                    mPendingOrient = target;
++                    mUiHandler.removeCallbacks(mApplyPendingOrient);
++                    mUiHandler.postDelayed(mApplyPendingOrient, ORIENT_DEBOUNCE_MS);
++                }
++            }
++        };
++        if (mOrientMode == 2 && mOrientListener.canDetectOrientation()) {
++            mOrientListener.enable();
++        }
+     }
+ 
+-    /**
+-     * Creates the folder users drop their disc image into, and hands the path
+-     * to native code (BuildDiscSearchRoots reads SH_DISC_DROP_DIR).
+-     *
+-     * From Android 11 on, Android/data -- where the app's files dir and its
+-     * gamedata/ live -- cannot be opened by file-manager apps, so a user with
+-     * no adb and no built-in Files app cannot deliver a disc image at all.
+-     * Android/media/<package> is exempt from that restriction and still needs
+-     * no permission, which makes it the one location both sides can reach.
+-     *
+-     * Must run before super.onCreate: that starts SDL and therefore SDL_main,
+-     * and the environment has to be in place before native code reads it.
+-     */
+-    /**
+-     * The working directory the game anchors every relative path to -- the disc
+-     * image, gamedata/, config.cfg, the memory cards, the log. main() reads
+-     * SH_DATA_ROOT and chdir()s there.
+-     *
+-     * This used to be getExternalFilesDir(null) unconditionally, which from
+-     * Android 11 no file manager can open: players could not deliver a disc or
+-     * retrieve a save, and reported the game as keeping its data somewhere they
+-     * could not reach. StorageLocations picks a volume the player chose, an SD
+-     * card by default, and SetupActivity resolves the same answer -- they used
+-     * to disagree, so a disc installed by setup could land where the game did
+-     * not look.
+-     */
+-    /**
+-     * RetroAchievements sign-in.
+-     *
+-     * Called from the options menu (PCK_RALOGIN) through JNI, and returns
+-     * immediately: SDL runs the game loop on this thread, so blocking for the
+-     * button would stop the very loop that has to service the dialog.
+-     *
+-     * The engine's own 2D screens cannot ask for this. They have no text input,
+-     * no keyboard and no masking, and a password typed into a PSX menu with a
+-     * D-pad would be its own kind of hostile -- so this one row leaves the
+-     * game's UI entirely, the way the launcher does on desktop.
+-     */
+     public static void showRetroAchievementsLogin() {
+         final Context ctx = getContext();
+         if (!(ctx instanceof SilentHillActivity)) {
+@@ -126,7 +324,6 @@ public class SilentHillActivity extends SDLActivity {
+         });
+     }
+ 
+-    /** Hands the credentials to Pc_Ra_BeginPasswordLogin, which does the rest. */
+     private static native void nativeRaLogin(String username, String password);
+ 
+     private void publishDataRoot() {
+@@ -138,8 +335,6 @@ public class SilentHillActivity extends SDLActivity {
+ 
+         try {
+             Os.setenv("SH_DATA_ROOT", root.getAbsolutePath(), true);
+-            /* The in-game options row shows this. The path alone does not say
+-             * which volume it is, and only this side knows. */
+             Os.setenv("SH_DATA_LABEL", StorageLocations.labelFor(this, root), true);
+             Log.i(TAG, "data root: " + root.getAbsolutePath());
+         } catch (ErrnoException e) {
+@@ -148,10 +343,7 @@ public class SilentHillActivity extends SDLActivity {
+     }
+ 
+     private void publishDiscDropDir() {
+-        /* Same place the data lives. Two different answers here is what let a
+-         * disc image sit in a directory the game never searched. */
+         File drop = StorageLocations.resolve(this);
+-
+         if (drop == null) {
+             Log.w(TAG, "no user-visible dir available; log/config stay in the app's files dir.");
+             return;
+@@ -165,13 +357,6 @@ public class SilentHillActivity extends SDLActivity {
+         }
+     }
+ 
+-    /**
+-     * The port's own redistributable files (fonts, language packs, UI sounds),
+-     * never the game's content: the player supplies their own disc image.
+-     * SetupActivity has normally compared and updated them already, and asked
+-     * about any that changed; a launch that skips setup only fills in what is
+-     * missing, so it can never overwrite anything without asking.
+-     */
+     private void unpackBundledAssets() {
+         File target = StorageLocations.resolve(this);
+         if (target == null) {
+diff --git a/android_port/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml b/android_port/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+new file mode 100644
+index 000000000..be438580f
+--- /dev/null
++++ b/android_port/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@color/ic_launcher_background" />
++    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
++</adaptive-icon>
+diff --git a/android_port/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml b/android_port/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+new file mode 100644
+index 000000000..be438580f
+--- /dev/null
++++ b/android_port/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@color/ic_launcher_background" />
++    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
++</adaptive-icon>
+diff --git a/android_port/app/src/main/res/values/colors.xml b/android_port/app/src/main/res/values/colors.xml
+index 3ab3e9cbc..2b4cf1402 100644
+--- a/android_port/app/src/main/res/values/colors.xml
++++ b/android_port/app/src/main/res/values/colors.xml
+@@ -3,4 +3,5 @@
+     <color name="colorPrimary">#3F51B5</color>
+     <color name="colorPrimaryDark">#303F9F</color>
+     <color name="colorAccent">#FF4081</color>
++    <color name="ic_launcher_background">#040205</color>
+ </resources>
+diff --git a/android_port/app/src/main/res/values/strings.xml b/android_port/app/src/main/res/values/strings.xml
+index 968f7fce1..37db2d392 100644
+--- a/android_port/app/src/main/res/values/strings.xml
++++ b/android_port/app/src/main/res/values/strings.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="app_name">Silent Hill</string>
++    <string name="app_name">寂静岭</string>
+ </resources>
+diff --git a/android_port/app/src/main/res/values/styles.xml b/android_port/app/src/main/res/values/styles.xml
+index 7456b1b33..fd0de2717 100644
+--- a/android_port/app/src/main/res/values/styles.xml
++++ b/android_port/app/src/main/res/values/styles.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <!-- Base application theme. -->
+-    <style name="AppTheme" parent="android:Theme.NoTitleBar.Fullscreen">
+-        <!-- Customize your theme here. -->
++    <!-- Pure black fullscreen theme to prevent bright borders / focus flashes on Android 13. -->
++    <style name="AppTheme" parent="android:Theme.Black.NoTitleBar.Fullscreen">
++        <item name="android:windowBackground">@android:color/black</item>
+     </style>
+ </resources>
+diff --git a/pc_port/src/fmv/fmv_player.cpp b/pc_port/src/fmv/fmv_player.cpp
+index bea1848d3..4eca799c9 100644
+--- a/pc_port/src/fmv/fmv_player.cpp
++++ b/pc_port/src/fmv/fmv_player.cpp
+@@ -885,12 +885,23 @@ static void FmvApplyVolume(void* buf, int bytes, SDL_AudioFormat fmt)
+  * opening a secondary SDL device fails while the software SPU is active), route
+  * FMV audio through the SPU's CD/XA path so both the movie audio and any
+  * background SEQ BGM mix cleanly through the single exclusive stream. */
++#if defined(__ANDROID__)
++#include <android/log.h>
++#define FMV_ALOG(...) __android_log_print(ANDROID_LOG_INFO, "SH_FMV", __VA_ARGS__)
++#else
++#define FMV_ALOG(...) ((void)0)
++#endif
++
+ static int FmvShouldPreferSpuAudio(void)
+ {
+     if (!PcAudioConfig_UsesSoftwareSpu())
+         return 0;
+     PsyXAudioStatus status{};
+     PsyX_AudioGetStatus(&status);
++#if defined(__ANDROID__)
++    if (status.state == PSYX_AUDIO_STATE_RUNNING)
++        return 1;
++#endif
+     return (status.state == PSYX_AUDIO_STATE_RUNNING &&
+             status.active_mode == PSYX_AUDIO_MODE_EXCLUSIVE_EVENT) ? 1 : 0;
+ }
+@@ -1107,6 +1118,8 @@ static void FmvAudio_OnSector(const uint8_t* sector, void* user)
+             st->isStereo   = isStereo;
+             st->isOpen     = 1;
+             FmvSpuAudio_Begin(st->holdPaused);
++            FMV_ALOG("XA audio routed via software SPU: %d Hz %s (coding=0x%02X, gain=%.2f)",
++                     sampleRate, isStereo ? "stereo" : "mono", coding, g_PcXaVolume);
+             printf("[FMV] XA audio routed via software SPU: %d Hz %s (coding=0x%02X)\n",
+                    sampleRate, isStereo ? "stereo" : "mono", coding);
+         }
+diff --git a/pc_port/src/xa_player.c b/pc_port/src/xa_player.c
+index 1f2f3e0a2..1b3b42459 100644
+--- a/pc_port/src/xa_player.c
++++ b/pc_port/src/xa_player.c
+@@ -13,6 +13,12 @@
+ #include <SDL_timer.h>
+ #include <PsyX/PsyX_audio.h>
+ #include <psyq/libspu.h>
++#if defined(__ANDROID__)
++#include <android/log.h>
++#define XA_ALOG(...) __android_log_print(ANDROID_LOG_INFO, "SH_XA", __VA_ARGS__)
++#else
++#define XA_ALOG(...) ((void)0)
++#endif
+ #if !defined(SH_NO_OPENAL)
+ #include <AL/al.h>
+ #include <AL/alc.h>
+@@ -544,6 +550,7 @@ void XaPlayer_Play(uint16_t xaIdx) {
+      * Sd_AudioStreamingCheck() == 1 forever — scene scripts waiting for the
+      * voice to "finish" stall and Bgm_Init blocks for the rest of the map. */
+     if (xaIdx >= 727) {
++        XA_ALOG("Play REJECTED: xaIdx=%u out of range", (unsigned)xaIdx);
+         SH_DBG("[XA] Play REJECTED: xaIdx=%u out of range", xaIdx);
+         Xa_SignalPlaybackFinished();
+         return;
+@@ -553,6 +560,7 @@ void XaPlayer_Play(uint16_t xaIdx) {
+     uint16_t fileIdx = item->xaFileIdx_0;
+ 
+     if (fileIdx < 1 || fileIdx > 9) {
++        XA_ALOG("Play REJECTED: xaIdx=%u fileIdx=%u out of range", (unsigned)xaIdx, (unsigned)fileIdx);
+         SH_DBG("[XA] Play REJECTED: xaIdx=%u fileIdx=%u out of range (zero g_XaItemData row?)",
+                xaIdx, fileIdx);
+         Xa_SignalPlaybackFinished();
+@@ -596,6 +604,8 @@ void XaPlayer_Play(uint16_t xaIdx) {
+     /* Resolve disc base sector for this XA file (and open the BIN if needed). */
+     uint32_t baseSector = BeginXaStream(fileIdx);
+     if (!baseSector) {
++        XA_ALOG("Play REJECTED: xaIdx=%u fileIdx=%u BeginXaStream failed (path=%s)",
++                (unsigned)xaIdx, (unsigned)fileIdx, PcPort_GetGameDiscPath());
+         SH_DBG("[XA] Play REJECTED: xaIdx=%u fileIdx=%u — BeginXaStream failed (disc image?)",
+                xaIdx, fileIdx);
+         Xa_SignalPlaybackFinished();
+@@ -606,6 +616,8 @@ void XaPlayer_Play(uint16_t xaIdx) {
+      * (file, channel) filter — XA streams are multiplexed across many channels. */
+     uint8_t firstSector[XA_SECTOR_SIZE];
+     if (!ReadXaSectorFromBin(baseSector, item->sector_4_bits, firstSector)) {
++        XA_ALOG("Play REJECTED: xaIdx=%u fileIdx=%u base=%u sector=%u read failed",
++                (unsigned)xaIdx, (unsigned)fileIdx, (unsigned)baseSector, (unsigned)item->sector_4_bits);
+         SH_DBG("[XA] Play REJECTED: xaIdx=%u fileIdx=%u sector=%u — first-sector read failed",
+                xaIdx, fileIdx, (uint32_t)item->sector_4_bits);
+         Xa_SignalPlaybackFinished();
+@@ -646,6 +658,10 @@ void XaPlayer_Play(uint16_t xaIdx) {
+         s_xaSeekEndMs   = Pc_XaSeek_LineDelayMs();
+         if (s_xaSeekEndMs) s_xaSeekEndMs += nowMs;
+     }
++    XA_ALOG("Play xaIdx=%u file=%u base=%u sector=%u sectors=%u %s %dHz filter=(%u,%u) gain=%.2f",
++            (unsigned)xaIdx, (unsigned)fileIdx, (unsigned)baseSector, (unsigned)item->sector_4_bits,
++            (unsigned)numSectors, isStereo ? "stereo" : "mono", sampleRate,
++            (unsigned)filterFile, (unsigned)filterChannel, g_PcXaVolume);
+     SH_DBG("[XA] Play xaIdx=%u file=%u sector=%u sectors=%u %s %dHz filter=(%u,%u)",
+            xaIdx, fileIdx, (uint32_t)item->sector_4_bits, numSectors,
+            isStereo ? "stereo" : "mono", sampleRate, filterFile, filterChannel);
+@@ -749,6 +765,8 @@ static int FillAndQueueOne(unsigned int alBuffer) {
+     }
+ 
+     if (matchedCount == 0) {
++        XA_ALOG("FillAndQueueOne zero matched sectors: xaIdx=%u filter=(%u,%u)",
++                (unsigned)g_XaPlayer.xaIdx, (unsigned)g_XaPlayer.filterFile, (unsigned)g_XaPlayer.filterChannel);
+         /* Channel ended early (scan cap or EOF without a matching sector).
+          * Declare the stream drained so XaPlayer_Update can finish cleanly —
+          * leaving remainingSectors nonzero strands isPlaying=1 with an empty
