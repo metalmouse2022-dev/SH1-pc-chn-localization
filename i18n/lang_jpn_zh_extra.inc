@@ -4,9 +4,10 @@
  * Memory Card prompts and Ranking screen.
  *
  * Encoded lazily via Pc_KanjiEncodeUtf8 into persistent 0xF0xx slots and
- * rendered with the dual-tier CJK font:
- *   - >12px (hd_font=1): HarmonyOS_Sans_SC_Medium (gamedata/font/cjk.ttf)
- *   - <=12px (hd_font=0): Fusion-Pixel 12px Simplified (cjk_pixel12.ttf) */
+ * rendered with user-supplied CJK TrueType fonts:
+ *   - >12px (hd_font=1): gamedata/font/cjk.ttf (4x supersampled HD atlas)
+ *   - <=12px (hd_font=0): optional gamedata/font/cjk_pixel12.ttf (falls back
+ *     to cjk.ttf if absent) */
 
 /* Title menu, difficulty, inventory commands, pause & confirmation dialogs. */
 { "LOAD",                          "读取" },
